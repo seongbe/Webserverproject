@@ -2,14 +2,16 @@ package com.seongbe.ticketing.global.exception;
 
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -54,6 +56,17 @@ public class GlobalExceptionHandler {
         return toResponse(ErrorCode.NOT_FOUND);
     }
 
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException e) {
+        return toResponse(ErrorCode.METHOD_NOT_ALLOWED);
+    }
+
+    /** 로그인 실패. 아이디와 비밀번호 중 무엇이 틀렸는지 구분하지 않는다 */
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException e) {
+        return toResponse(ErrorCode.INVALID_CREDENTIALS);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException e) {
         return toResponse(ErrorCode.FORBIDDEN);
@@ -62,7 +75,7 @@ public class GlobalExceptionHandler {
     /** DB 연결 실패, 풀 고갈, 락 대기 초과, 데드락 → 503 (설계 6.2, 6.4) */
     @ExceptionHandler({
             CannotCreateTransactionException.class,
-            CannotAcquireLockException.class,
+            PessimisticLockingFailureException.class, // 락 대기 초과, 데드락
             QueryTimeoutException.class,
             TransactionTimedOutException.class
     })

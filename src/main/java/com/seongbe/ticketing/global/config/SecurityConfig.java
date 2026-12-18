@@ -11,10 +11,15 @@ import java.io.IOException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -45,8 +50,14 @@ public class SecurityConfig {
                 // JSON API라서 로그인 후 원래 페이지로 돌려보낼 요청을 세션에 저장하지 않는다
                 .requestCache(cache -> cache.disable())
                 .securityContext(context -> context.securityContextRepository(securityContextRepository()))
-                // 엔드포인트별 허용 규칙은 회원/경기/예매 단계에서 추가한다
+                // 예매 API(/api/reservations/**)는 anyRequest 규칙으로 로그인 필요
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.POST, "/api/members", "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/members/exists").permitAll()
+                        // 경기 목록/상세는 공개, 좌석 현황(/api/matches/{id}/seats)은 로그인 필요
+                        .requestMatchers(HttpMethod.GET, "/api/matches", "/api/matches/{matchId}").permitAll()
+                        // Swagger 문서. local이 아니면 springdoc이 꺼져 있어 404가 된다
+                        .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, e) ->
@@ -66,6 +77,14 @@ public class SecurityConfig {
     @Bean
     public SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(UserDetailsService userDetailsService,
+                                                       PasswordEncoder passwordEncoder) {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
+        provider.setPasswordEncoder(passwordEncoder);
+        return new ProviderManager(provider);
     }
 
     @Bean
