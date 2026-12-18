@@ -1,0 +1,57 @@
+spring:
+  application:
+    name: ticketing
+  profiles:
+    active: local
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/ticketing?serverTimezone=Asia/Seoul&characterEncoding=UTF-8}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Seoul
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+# Swagger: 기본은 꺼 두고 local profile에서만 켠다 (아래 문서 참고)
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+server:
+  error:
+    include-stacktrace: never
+    include-message: never
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: lax
+
+---
+# local profile 전용 설정: Swagger UI (http://localhost:8080/swagger-ui.html)
+spring:
+  config:
+    activate:
+      on-profile: local
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    # XSRF-TOKEN 쿠키를 읽어 X-XSRF-TOKEN 헤더로 자동 전송 (POST 요청용)
+    csrf:
+      enabled: true
+    operations-sorter: method
+    tags-sorter: alpha
