@@ -14,7 +14,7 @@
 | 버그2 | DB 2개(`ProjectDB`, `seongdb`), `user_seats` 생성 SQL 없음 | DB 1개, 데이터소스 1개, 스키마는 Flyway로 버전 관리 | global/config, `db/migration` |
 | 버그3 | 로그아웃 시 세션 유지 | Spring Security 로그아웃: 세션 무효화, `JSESSIONID` 삭제 | global/config |
 | 버그4 | 좌석 중복 판매 | 조건부 UPDATE, 갱신된 행 수 검사, 단일 트랜잭션 | seat, reservation |
-| 버그5 | 경기 구분 없음 | `seat.match_id` FK, `UNIQUE(match_id, seat_no)` | match, seat |
+| 버그5 | 경기 구분 없음 | `seat.match_id` FK, `UNIQUE(match_id, seat_row, seat_number)` | match, seat |
 | 보안1 | DB 계정 하드코딩 | `application-local.yml`(gitignore)과 환경변수. **기존 비밀번호는 저장소 기록에 남아 있으므로 변경 필요** | 설정 |
 | 보안2 | 비밀번호 평문 저장 | `BCryptPasswordEncoder` | member |
 | 보안3 | 스택 트레이스 노출 | `GlobalExceptionHandler` → `ErrorResponse(code, message)`, 올바른 상태 코드 | global/exception |
@@ -63,10 +63,13 @@ flowchart LR
     RS --> MAS
     RS --> IS[IdempotencyService]
     SS --> MAS
+    MAS -.->|잔여석 집계만 예외| SR[SeatRepository]
     MS & MAS & SS & RS & IS --> DB[(MySQL 8<br/>HikariCP)]
     SCH[[Scheduler<br/>만료 멱등 기록 삭제]] --> IS
 ```
 `ReservationService`는 회원 정보를 Service로 조회하지 않습니다. 세션의 `LoginMember.memberId`만 사용합니다.
+
+**예외**: `MatchServiceImpl`은 경기 목록·상세의 잔여석 집계에 한해 `SeatRepository`를 직접 호출합니다. `SeatService`가 이미 `MatchService`를 호출하므로, `SeatService`를 쓰면 서로를 참조하게 되기 때문입니다.
 
 ### 1.3 동기/비동기 경계
 | 처리 | 방식 | 이유 |
@@ -137,7 +140,8 @@ erDiagram
             datetime updated_at }
     seat { bigint id PK
            bigint match_id FK
-           varchar seat_no "UK(match_id, seat_no)"
+           varchar seat_row "A~J, UK(match_id, seat_row, seat_number)"
+           int seat_number "1~10"
            int price
            varchar status "AVAILABLE/SOLD"
            bigint reservation_id "현재 점유한 예매, nullable"
@@ -168,7 +172,8 @@ erDiagram
 - **좌석 상태의 기준은 `seat` 행 하나입니다.** `seat.status`와 `seat.reservation_id`로 누가 점유했는지 표현합니다. `reservation_seat`는 이력이라서 좌석 하나에 여러 행이 생길 수 있습니다(취소 후 재판매).
 - **좌석 상태는 enum `AVAILABLE`/`SOLD`입니다.** 결제를 넣지 않기로 해서 임시 점유(HELD)는 쓰지 않습니다. 나중에 필요하면 enum 값과 컬럼만 추가하면 됩니다.
 - 예매는 생성되면 바로 `CONFIRMED`입니다. 취소하면 `CANCELLED`가 되고 좌석은 `AVAILABLE`로 돌아갑니다.
-- 경기를 만들 때 좌석을 함께 생성합니다. 초기 데이터(경기 몇 개와 경기당 100석)는 Flyway 시드로 넣습니다. 기존 `ticket_page.jsp`에 하드코딩된 경기 일정을 옮깁니다.
+- 경기를 만들 때 좌석을 함께 생성합니다. 초기 데이터(경기 몇 개와 경기당 100석)는 Flyway 시드로 넣습니다. 기존 `ticket_page.jsp`에 하드코딩된 경기 일정을 옮깁니다(`V3__seed_matches_and_seats.sql`, 경기 10개 × 100석, 전 좌석 10,000원).
+- **좌석 번호는 열 `seat_row`(A~J)와 번호 `seat_number`(1~10)로 나눠 저장합니다.** `ORDER BY seat_row, seat_number`로 정렬하면 번호가 숫자로 정렬됩니다(A2가 A10보다 앞). 문자열 하나(`seat_no`)로 두면 `A10`이 `A2`보다 앞에 옵니다. V1의 `seat_no`는 `V2__split_seat_no.sql`에서 나눴습니다.
 - `reservation_seat.price`에 예매 시점의 가격을 저장해서 좌석 가격이 바뀌어도 기록이 유지되게 합니다. 금액은 `int`(원 단위)로 저장합니다.
 - 모든 FK에 제약을 겁니다. 행을 삭제하지 않고 상태 값으로 처리합니다. 예외는 만료된 `idempotency_record`뿐입니다.
 - 스키마는 Flyway(`src/main/resources/db/migration/V1__init.sql`)로 관리하고 `ddl-auto`는 `validate`로 둡니다.
@@ -178,7 +183,7 @@ erDiagram
 | 테이블 | 인덱스 | 용도 |
 |---|---|---|
 | member | `UK(login_id)` | 로그인, 중복확인, 동시 가입 시 중복 방지(최종 방어선) |
-| seat | `UK(match_id, seat_no)` | 경기별 좌석 번호 중복 방지 |
+| seat | `UK(match_id, seat_row, seat_number)` | 경기별 좌석 번호 중복 방지 |
 | seat | `IDX(match_id, status)` | 좌석 현황 조회, 잔여석 수 |
 | reservation | `IDX(member_id, created_at)` | 내 예매 목록 |
 | reservation_seat | `IDX(reservation_id)`, `IDX(seat_id)` | 조인 |
@@ -260,20 +265,21 @@ public abstract class BaseTimeEntity {
 
 // seat
 @Entity @Table(name = "seat",
-    uniqueConstraints = @UniqueConstraint(name = "uk_seat_match_seat_no", columnNames = {"match_id", "seat_no"}),
+    uniqueConstraints = @UniqueConstraint(name = "uk_seat_match_row_number", columnNames = {"match_id", "seat_row", "seat_number"}),
     indexes = @Index(name = "idx_seat_match_status", columnList = "match_id, status"))
 @Getter @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Seat extends BaseTimeEntity {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "match_id", nullable = false) private Match match;
-    @Column(name = "seat_no", nullable = false, length = 10) private String seatNo;
+    @Column(name = "seat_row", nullable = false, length = 2) private String seatRow;
+    @Column(name = "seat_number", nullable = false) private int seatNumber;
     @Column(nullable = false) private int price;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20) private SeatStatus status;
     private Long reservationId;
 }
 
 public interface SeatRepository extends JpaRepository<Seat, Long> {
-    List<Seat> findByMatchIdOrderBySeatNo(Long matchId);
+    List<Seat> findByMatchIdOrderBySeatRowAscSeatNumberAsc(Long matchId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
@@ -466,7 +472,7 @@ SELECT rs.seat_id FROM reservation_seat rs JOIN reservation r ON r.id = rs.reser
 2. **회원, 인증**: 가입, 중복확인, 로그인, 로그아웃, 내 정보 (버그 1, 3, 보안 1~3)
 3. **경기, 좌석**: 경기 목록·상세, 좌석 현황, 시드 데이터 (버그 2, 5)
 4. **예매**: 조건부 UPDATE, 멱등성, 동시성 테스트, 내 예매, 취소 (버그 4)
-5. **After 측정**: `03-after.md`
+5. **After 측정**: `04-after.md` (구현 과정 기록은 `03-implementation-report.md`)
 
 ## 10. 결정 기록
 | 날짜 | 결정 |
@@ -475,6 +481,9 @@ SELECT rs.seat_id FROM reservation_seat rs JOIN reservation r ON r.id = rs.reser
 | 2026-12-18 | 좌석 상태를 boolean `occupied` 대신 enum `status`로 한다. 결제가 없으므로 값은 `AVAILABLE`/`SOLD` |
 | 2026-12-18 | 의존성 추가 승인: security, validation, flyway |
 | 2026-12-18 | 인증은 세션 방식(Spring Security)으로 한다 |
+| 2026-12-18 | 좌석 번호를 `seat_row`(A~J) + `seat_number`(1~10)로 나눠 저장한다. 전 좌석 10,000원 |
+| 2026-12-18 | 시드 경기 날짜: 지난 4경기는 2026년 6월 `CLOSED`, 예정 6경기는 2027년 6~7월 `OPEN` |
+| 2026-12-18 | `MatchServiceImpl`의 잔여석 집계는 `SeatRepository`를 직접 쓴다(순환 참조 방지) |
 
 ## 11. 남은 확인 사항
 1. **Lombok, 테스트 의존성 승인** (7장)

@@ -32,6 +32,7 @@ src/main/java/com/seongbe/ticketing/
 ```
 - 도메인별 패키지. 새 코드는 해당 도메인 폴더 안에만 만든다
 - 도메인 사이 참조는 Service를 통해서만 한다 (다른 도메인의 Repository 직접 호출 금지)
+  - 예외: `MatchServiceImpl`의 잔여석 집계는 `SeatRepository`를 직접 쓴다 (`SeatService` → `MatchService` 순환 참조 방지, 2026-12-18 결정)
 
 ## 코드 패턴
 - Controller: `@Valid` 요청 검증과 응답 변환만. 비즈니스 로직 금지
